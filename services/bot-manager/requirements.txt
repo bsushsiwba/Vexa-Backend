@@ -27,4 +27,5 @@ aiosqlite # If using sqlite async (often for testing)
 requests
 httpx
 psycopg2-binary
-aiodocker 
+aiodocker
+pydantic<2
