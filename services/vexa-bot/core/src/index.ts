@@ -135,77 +135,77 @@ const handleRedisMessage = async (message: string, channel: string, page: Page |
   log(`Received command on ${channel}: ${message}`);
   // --- ADDED: Implement reconfigure command handling --- 
   try {
-      const command = JSON.parse(message);
-      
-      // Validate this command is for us (fail-fast)
-      const meetingId = (globalThis as any).botConfig?.meeting_id;
-      if (command.meeting_id && command.meeting_id !== meetingId) {
-        log(`⚠️ Ignoring command for different meeting: ${command.meeting_id} (ours: ${meetingId})`);
-        return;
-      }
-      
-      if (command.action === 'reconfigure') {
-          log(`Processing reconfigure command: Lang=${command.language}, Task=${command.task}`);
+    const command = JSON.parse(message);
 
-          // Update Node.js state
-          currentLanguage = command.language;
-          currentTask = command.task;
+    // Validate this command is for us (fail-fast)
+    const meetingId = (globalThis as any).botConfig?.meeting_id;
+    if (command.meeting_id && command.meeting_id !== meetingId) {
+      log(`⚠️ Ignoring command for different meeting: ${command.meeting_id} (ours: ${meetingId})`);
+      return;
+    }
 
-          // Trigger browser-side reconfiguration via the exposed function
-          if (page && !page.isClosed()) { // Ensure page exists and is open
-              try {
-                  await page.evaluate(
-                      ([lang, task]) => {
-                          const tryApply = () => {
-                              const fn = (window as any).triggerWebSocketReconfigure;
-                              if (typeof fn === 'function') {
-                                  try {
-                                      fn(lang, task);
-                                  } catch (e: any) {
-                                      console.error('[Reconfigure] Error invoking triggerWebSocketReconfigure:', e?.message || e);
-                                  }
-                                  return true;
-                              }
-                              return false;
-                          };
-                          if (!tryApply()) {
-                              console.warn('[Reconfigure] triggerWebSocketReconfigure not ready. Retrying for up to 15s...');
-                              const start = Date.now();
-                              const intervalId = setInterval(() => {
-                                  if (tryApply() || (Date.now() - start) > 15000) {
-                                      clearInterval(intervalId);
-                                  }
-                              }, 500);
-                              try {
-                                  const ev = new CustomEvent('vexa:reconfigure', { detail: { lang, task } });
-                                  document.dispatchEvent(ev);
-                              } catch {}
-                          }
-                      },
-                      [currentLanguage, currentTask] // Pass new config as argument array
-                  );
-                  log("Sent reconfigure command to browser context (with retry if not yet ready).");
-              } catch (evalError: any) {
-                  log(`Error evaluating reconfiguration script in browser: ${evalError.message}`);
+    if (command.action === 'reconfigure') {
+      log(`Processing reconfigure command: Lang=${command.language}, Task=${command.task}`);
+
+      // Update Node.js state
+      currentLanguage = command.language;
+      currentTask = command.task;
+
+      // Trigger browser-side reconfiguration via the exposed function
+      if (page && !page.isClosed()) { // Ensure page exists and is open
+        try {
+          await page.evaluate(
+            ([lang, task]) => {
+              const tryApply = () => {
+                const fn = (window as any).triggerWebSocketReconfigure;
+                if (typeof fn === 'function') {
+                  try {
+                    fn(lang, task);
+                  } catch (e: any) {
+                    console.error('[Reconfigure] Error invoking triggerWebSocketReconfigure:', e?.message || e);
+                  }
+                  return true;
+                }
+                return false;
+              };
+              if (!tryApply()) {
+                console.warn('[Reconfigure] triggerWebSocketReconfigure not ready. Retrying for up to 15s...');
+                const start = Date.now();
+                const intervalId = setInterval(() => {
+                  if (tryApply() || (Date.now() - start) > 15000) {
+                    clearInterval(intervalId);
+                  }
+                }, 500);
+                try {
+                  const ev = new CustomEvent('vexa:reconfigure', { detail: { lang, task } });
+                  document.dispatchEvent(ev);
+                } catch { }
               }
-          } else {
-               log("Page not available or closed, cannot send reconfigure command to browser.");
-          }
-      } else if (command.action === 'leave') {
-        // Mark that a stop was requested via Redis
-        stopSignalReceived = true;
-        // TODO: Implement leave logic (Phase 4)
-        log("Received leave command");
-        if (!isShuttingDown && page && !page.isClosed()) { // Check flag and page state
-          // A command-initiated leave is a successful completion, not an error.
-          // Exit with code 0 to signal success to Nomad and prevent restarts.
-          await performGracefulLeave(page, 0, "self_initiated_leave");
-        } else {
-           log("Ignoring leave command: Already shutting down or page unavailable.")
+            },
+            [currentLanguage, currentTask] // Pass new config as argument array
+          );
+          log("Sent reconfigure command to browser context (with retry if not yet ready).");
+        } catch (evalError: any) {
+          log(`Error evaluating reconfiguration script in browser: ${evalError.message}`);
         }
+      } else {
+        log("Page not available or closed, cannot send reconfigure command to browser.");
       }
+    } else if (command.action === 'leave') {
+      // Mark that a stop was requested via Redis
+      stopSignalReceived = true;
+      // TODO: Implement leave logic (Phase 4)
+      log("Received leave command");
+      if (!isShuttingDown && page && !page.isClosed()) { // Check flag and page state
+        // A command-initiated leave is a successful completion, not an error.
+        // Exit with code 0 to signal success to Nomad and prevent restarts.
+        await performGracefulLeave(page, 0, "self_initiated_leave");
+      } else {
+        log("Ignoring leave command: Already shutting down or page unavailable.")
+      }
+    }
   } catch (e: any) {
-      log(`Error processing Redis message: ${e.message}`);
+    log(`Error processing Redis message: ${e.message}`);
   }
   // -------------------------------------------------
 };
@@ -231,16 +231,22 @@ async function performGracefulLeave(
       log("[Graceful Leave] Attempting platform-specific leave...");
       // Assuming currentPlatform is set appropriately, or determine it if needed
       if (currentPlatform === "google_meet") { // Add platform check if you have other platform handlers
-         platformLeaveSuccess = await leaveGoogleMeet(page);
+        platformLeaveSuccess = await leaveGoogleMeet(page);
       } else if (currentPlatform === "teams") {
-         platformLeaveSuccess = await leaveMicrosoftTeams(page);
+        platformLeaveSuccess = await leaveMicrosoftTeams(page);
       } else {
-         log(`[Graceful Leave] No platform-specific leave defined for ${currentPlatform}. Page will be closed.`);
-         // If no specific leave, we still consider it "handled" to proceed with cleanup.
-         // The exitCode passed to this function will determine the callback's exitCode.
-         platformLeaveSuccess = true; // Or false if page closure itself is the "action"
+        log(`[Graceful Leave] No platform-specific leave defined for ${currentPlatform}. Page will be closed.`);
+        // If no specific leave, we still consider it "handled" to proceed with cleanup.
+        // The exitCode passed to this function will determine the callback's exitCode.
+        platformLeaveSuccess = true; // Or false if page closure itself is the "action"
       }
       log(`[Graceful Leave] Platform leave/close attempt result: ${platformLeaveSuccess}`);
+
+      // If leave was successful, wait a bit longer before closing to ensure Teams processes the leave
+      if (platformLeaveSuccess === true) {
+        log("[Graceful Leave] Leave action successful. Waiting 2 more seconds before cleanup...");
+        await new Promise(resolve => setTimeout(resolve, 2000));
+      }
     } catch (leaveError: any) {
       log(`[Graceful Leave] Error during platform leave/close attempt: ${leaveError.message}`);
       platformLeaveSuccess = false;
@@ -260,7 +266,7 @@ async function performGracefulLeave(
   if (botManagerCallbackUrl && currentConnectionId) {
     // Use unified callback for exit status
     const statusMapping = mapExitReasonToStatus(finalCallbackReason, finalCallbackExitCode);
-    
+
     const botConfig = {
       botManagerCallbackUrl,
       connectionId: currentConnectionId,
@@ -288,11 +294,11 @@ async function performGracefulLeave(
   if (redisSubscriber && redisSubscriber.isOpen) {
     log("[Graceful Leave] Disconnecting Redis subscriber...");
     try {
-        await redisSubscriber.unsubscribe();
-        await redisSubscriber.quit();
-        log("[Graceful Leave] Redis subscriber disconnected.");
+      await redisSubscriber.unsubscribe();
+      await redisSubscriber.quit();
+      log("[Graceful Leave] Redis subscriber disconnected.");
     } catch (err) {
-        log(`[Graceful Leave] Error closing Redis connection: ${err}`);
+      log(`[Graceful Leave] Error closing Redis connection: ${err}`);
     }
   }
 
@@ -311,10 +317,10 @@ async function performGracefulLeave(
   log("[Graceful Leave] Closing browser instance...");
   try {
     if (browserInstance && browserInstance.isConnected()) {
-       await browserInstance.close();
-       log("[Graceful Leave] Browser instance closed.");
+      await browserInstance.close();
+      log("[Graceful Leave] Browser instance closed.");
     } else {
-       log("[Graceful Leave] Browser instance already closed or not available.");
+      log("[Graceful Leave] Browser instance already closed or not available.");
     }
   } catch (browserCloseError: any) {
     log(`[Graceful Leave] Error closing browser: ${browserCloseError.message}`);
@@ -336,7 +342,7 @@ async function performGracefulLeave(
 export async function runBot(botConfig: BotConfig): Promise<void> {
   // Store botConfig globally for command validation
   (globalThis as any).botConfig = botConfig;
-  
+
   // --- UPDATED: Parse and store config values ---
   currentLanguage = botConfig.language;
   currentTask = botConfig.task || 'transcribe';
@@ -379,9 +385,9 @@ export async function runBot(botConfig: BotConfig): Promise<void> {
       // Pass the page object when subscribing
       // ++ MODIFIED: Add logging inside subscribe callback ++
       await redisSubscriber.subscribe(commandChannel, (message, channel) => {
-          log(`[DEBUG] Redis subscribe callback fired for channel ${channel}.`); // Log before handling
-          handleRedisMessage(message, channel, page)
-      }); 
+        log(`[DEBUG] Redis subscribe callback fired for channel ${channel}.`); // Log before handling
+        handleRedisMessage(message, channel, page)
+      });
       // ++++++++++++++++++++++++++++++++++++++++++++++++
       log(`Subscribed to Redis channel: ${commandChannel}`);
 
@@ -400,7 +406,7 @@ export async function runBot(botConfig: BotConfig): Promise<void> {
   if (botConfig.platform === "teams") {
     log("Using MS Edge browser for Teams platform (simple-bot.js approach)");
     // Launch browser in headless mode with Edge channel with insecure WebSocket support
-    browserInstance = await chromium.launch({ 
+    browserInstance = await chromium.launch({
       headless: false,
       channel: 'msedge',
       args: [
@@ -414,14 +420,14 @@ export async function runBot(botConfig: BotConfig): Promise<void> {
         '--disable-features=VizDisplayCompositor'
       ]
     });
-    
+
     // Create context with CSP bypass to allow script injection (like Google Meet)
     const context = await browserInstance.newContext({
       permissions: ['microphone', 'camera'],
       ignoreHTTPSErrors: true,
       bypassCSP: true
     });
-    
+
     // Pre-inject browser utils before any page scripts (affects current + future navigations)
     try {
       await context.addInitScript({
@@ -430,7 +436,7 @@ export async function runBot(botConfig: BotConfig): Promise<void> {
     } catch (e) {
       log(`Warning: context.addInitScript failed: ${(e as any)?.message || e}`);
     }
-    
+
     page = await context.newPage();
   } else {
     log("Using Chrome browser for non-Teams platform");
@@ -454,7 +460,7 @@ export async function runBot(botConfig: BotConfig): Promise<void> {
         height: 720
       }
     });
-    
+
     page = await context.newPage();
   }
 
@@ -512,15 +518,15 @@ export async function runBot(botConfig: BotConfig): Promise<void> {
 // --- ADDED: Basic Signal Handling (for future Phase 5) ---
 // Setup signal handling to also trigger graceful leave
 const gracefulShutdown = async (signal: string) => {
-    log(`Received signal: ${signal}. Triggering graceful shutdown.`);
-    if (!isShuttingDown) {
-        // Determine the correct page instance if multiple are possible, or use a global 'currentPage'
-        // For now, assuming 'page' (if defined globally/module-scoped) or null
-        const pageToClose = typeof page !== 'undefined' ? page : null;
-        await performGracefulLeave(pageToClose, signal === 'SIGINT' ? 130 : 143, `signal_${signal.toLowerCase()}`);
-    } else {
-         log("[Signal Shutdown] Shutdown already in progress.");
-    }
+  log(`Received signal: ${signal}. Triggering graceful shutdown.`);
+  if (!isShuttingDown) {
+    // Determine the correct page instance if multiple are possible, or use a global 'currentPage'
+    // For now, assuming 'page' (if defined globally/module-scoped) or null
+    const pageToClose = typeof page !== 'undefined' ? page : null;
+    await performGracefulLeave(pageToClose, signal === 'SIGINT' ? 130 : 143, `signal_${signal.toLowerCase()}`);
+  } else {
+    log("[Signal Shutdown] Shutdown already in progress.");
+  }
 };
 
 process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));

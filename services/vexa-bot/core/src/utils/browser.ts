@@ -34,22 +34,81 @@ export class BrowserAudioService {
     this.config = config;
   }
 
-  async findMediaElements(retries: number = 5, delay: number = 2000): Promise<HTMLMediaElement[]> {
+  async findMediaElements(retries: number = 10, delay: number = 3000): Promise<HTMLMediaElement[]> {
     for (let i = 0; i < retries; i++) {
-      const mediaElements = Array.from(
-        document.querySelectorAll("audio, video")
-      ).filter((el: any) => 
-        el.srcObject instanceof MediaStream && 
-        el.srcObject.getAudioTracks().length > 0
-      ) as HTMLMediaElement[];
+      // Get all media elements
+      const allMediaElements = Array.from(document.querySelectorAll("audio, video")) as HTMLMediaElement[];
+      (window as any).logBot(`[Audio] Attempt ${i + 1}/${retries}: Found ${allMediaElements.length} total media elements in DOM`);
+
+      // Filter for active media elements with proper checks
+      const mediaElements = allMediaElements.filter((el: any) => {
+        // Check if element has srcObject
+        if (!el.srcObject) {
+          return false;
+        }
+
+        // Check if srcObject is a MediaStream
+        if (!(el.srcObject instanceof MediaStream)) {
+          return false;
+        }
+
+        // Check if MediaStream has audio tracks
+        const audioTracks = el.srcObject.getAudioTracks();
+        if (audioTracks.length === 0) {
+          return false;
+        }
+
+        // Check if element is not paused (like Node.js version)
+        if (el.paused) {
+          (window as any).logBot(`[Audio] Element found but is paused (readyState: ${el.readyState})`);
+          return false;
+        }
+
+        // Check readyState - prefer elements that have loaded metadata or more
+        // 0 = HAVE_NOTHING, 1 = HAVE_METADATA, 2 = HAVE_CURRENT_DATA, 3 = HAVE_FUTURE_DATA, 4 = HAVE_ENOUGH_DATA
+        if (el.readyState < 1) {
+          (window as any).logBot(`[Audio] Element found but readyState is ${el.readyState} (HAVE_NOTHING)`);
+          return false;
+        }
+
+        // Check if audio tracks are enabled
+        const hasEnabledTracks = audioTracks.some((track: MediaStreamTrack) => track.enabled && !track.muted);
+        if (!hasEnabledTracks) {
+          (window as any).logBot(`[Audio] Element found but all audio tracks are disabled or muted`);
+          return false;
+        }
+
+        return true;
+      });
 
       if (mediaElements.length > 0) {
-        (window as any).logBot(`Found ${mediaElements.length} active media elements with audio tracks after ${i + 1} attempt(s).`);
+        (window as any).logBot(`✅ Found ${mediaElements.length} active media elements with audio tracks after ${i + 1} attempt(s).`);
+        // Log details about found elements
+        mediaElements.forEach((el: any, idx: number) => {
+          const tracks = el.srcObject.getAudioTracks();
+          (window as any).logBot(`  Element ${idx + 1}: paused=${el.paused}, readyState=${el.readyState}, tracks=${tracks.length}, enabled=${tracks.filter((t: MediaStreamTrack) => t.enabled).length}`);
+        });
         return mediaElements;
       }
-      (window as any).logBot(`[Audio] No active media elements found. Retrying in ${delay}ms... (Attempt ${i + 2}/${retries})`);
+
+      // Enhanced diagnostic logging
+      if (allMediaElements.length > 0) {
+        (window as any).logBot(`[Audio] Found ${allMediaElements.length} media elements but none are active. Details:`);
+        allMediaElements.forEach((el: any, idx: number) => {
+          const hasSrcObject = !!el.srcObject;
+          const isMediaStream = el.srcObject instanceof MediaStream;
+          const audioTracks = isMediaStream ? el.srcObject.getAudioTracks().length : 0;
+          (window as any).logBot(`  Element ${idx + 1}: paused=${el.paused}, readyState=${el.readyState}, hasSrcObject=${hasSrcObject}, isMediaStream=${isMediaStream}, audioTracks=${audioTracks}`);
+        });
+      } else {
+        (window as any).logBot(`[Audio] No media elements found in DOM at all`);
+      }
+
+      (window as any).logBot(`[Audio] Retrying in ${delay}ms... (Attempt ${i + 2}/${retries})`);
       await new Promise(resolve => setTimeout(resolve, delay));
     }
+
+    (window as any).logBot(`❌ No active media elements found after ${retries} attempts`);
     return [];
   }
 
@@ -74,7 +133,7 @@ export class BrowserAudioService {
         if (typeof element.muted === "boolean") element.muted = false;
         if (typeof element.volume === "number") element.volume = 1.0;
         if (typeof element.play === "function") {
-          element.play().catch(() => {});
+          element.play().catch(() => { });
         }
 
         const elementStream =
@@ -88,7 +147,7 @@ export class BrowserAudioService {
           (window as any).logBot(`Element ${index + 1}: Found ${audioTracks.length} audio tracks`);
           audioTracks.forEach((track, trackIndex) => {
             (window as any).logBot(`  Track ${trackIndex}: enabled=${track.enabled}, muted=${track.muted}, label=${track.label}`);
-            
+
             // Unmute muted audio tracks
             if (track.muted) {
               track.enabled = true;
@@ -161,7 +220,7 @@ export class BrowserAudioService {
       sessionAudioStartTimeMs: null
     };
 
-    try { await this.audioContext.resume(); } catch {}
+    try { await this.audioContext.resume(); } catch { }
     (window as any).logBot("Audio processing pipeline connected and ready.");
     return this.processor;
   }
@@ -180,7 +239,7 @@ export class BrowserAudioService {
 
       const inputData = event.inputBuffer.getChannelData(0);
       const resampledData = this.resampleAudioData(inputData, this.processor!.audioContext.sampleRate);
-      
+
       onAudioData(resampledData, this.processor!.sessionAudioStartTimeMs);
     };
   }
@@ -191,10 +250,10 @@ export class BrowserAudioService {
     );
     const resampledData = new Float32Array(targetLength);
     const springFactor = (inputData.length - 1) / (targetLength - 1);
-    
+
     resampledData[0] = inputData[0];
     resampledData[targetLength - 1] = inputData[inputData.length - 1];
-    
+
     for (let i = 1; i < targetLength - 1; i++) {
       const index = i * springFactor;
       const leftIndex = Math.floor(index);
@@ -204,7 +263,7 @@ export class BrowserAudioService {
         inputData[leftIndex] +
         (inputData[rightIndex] - inputData[leftIndex]) * fraction;
     }
-    
+
     return resampledData;
   }
 
@@ -274,11 +333,11 @@ export class BrowserWhisperLiveService {
   private async simpleConnection(): Promise<WebSocket | null> {
     try {
       this.socket = new WebSocket(this.whisperLiveUrl);
-      
+
       this.socket.onopen = () => {
         this.currentUid = generateBrowserUUID();
         (window as any).logBot(`[Failover] WebSocket connection opened successfully to ${this.whisperLiveUrl}. New UID: ${this.currentUid}. Lang: ${this.botConfigData.language}, Task: ${this.botConfigData.task}`);
-        
+
         const configPayload = {
           uid: this.currentUid,
           language: this.botConfigData.language || null,
@@ -315,17 +374,17 @@ export class BrowserWhisperLiveService {
   private async attemptConnection(): Promise<WebSocket | null> {
     try {
       (window as any).logBot(`[STUBBORN] 🚀 Connecting to WhisperLive with NEVER-GIVE-UP reconnection: ${this.whisperLiveUrl} (attempt ${this.retryCount + 1})`);
-      
+
       this.socket = new WebSocket(this.whisperLiveUrl);
-      
+
       this.socket.onopen = (event) => {
         (window as any).logBot(`[STUBBORN] ✅ WebSocket CONNECTED to ${this.whisperLiveUrl}! Retry count reset from ${this.retryCount}.`);
         this.retryCount = 0; // Reset on successful connection
         this.clearReconnectInterval(); // Stop any ongoing reconnection attempts
         this.isServerReady = false; // Will be set to true when SERVER_READY received
-        
+
         this.currentUid = generateBrowserUUID();
-        
+
         const configPayload = {
           uid: this.currentUid,
           language: this.botConfigData.language || null,
@@ -384,18 +443,18 @@ export class BrowserWhisperLiveService {
 
     // Exponential backoff with max delay of 10 seconds
     const delay = Math.min(this.retryDelayMs * Math.pow(1.5, Math.min(this.retryCount, 10)), 10000);
-    
+
     (window as any).logBot(`[STUBBORN] 🔄 Starting STUBBORN reconnection in ${delay}ms (attempt ${this.retryCount + 1}/∞ - WE NEVER GIVE UP!)...`);
-    
+
     this.reconnectInterval = setTimeout(async () => {
       this.reconnectInterval = null;
       this.retryCount++;
-      
+
       if (this.retryCount >= 1000) { // Reset counter every 1000 attempts to prevent overflow
         (window as any).logBot(`[STUBBORN] 🔄 Resetting retry counter after 1000 attempts. WE WILL NEVER GIVE UP! EVER!`);
         this.retryCount = 0; // Reset and keep going - NEVER GIVE UP!
       }
-      
+
       if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
         (window as any).logBot(`[STUBBORN] 🔄 Attempting reconnection (retry ${this.retryCount})...`);
         await this.attemptConnection();
